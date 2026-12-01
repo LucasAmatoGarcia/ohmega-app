@@ -61,7 +61,9 @@ def main():
         pg.fill("input[name=senha]", "qualquer")
         pg.click("button[type=submit]")
         expect(pg.locator("#titulo")).to_have_text("Chat")
-        expect(pg.locator("#b-chat")).to_have_text("4")
+        expect(pg.locator("#b-chat")).to_have_text("5")
+        # menção a você ainda não lida: "@" no canal
+        expect(pg.locator(".canal:has-text('eletrica') .contador.cita")).to_have_count(1)
         expect(pg.locator("#b-avisos")).to_have_text("1")
         expect(pg.locator("#b-equipe")).to_have_text("2")
         pg.screenshot(path=str(SHOTS / "ui-2-canais.png"))
@@ -86,15 +88,39 @@ def main():
         expect(pg.locator(".msg.minha .txt").last).to_have_text("Teste do app: tudo certo por aqui?")
         expect(pg.locator(".msg:not(.minha) .txt").last).to_have_text("Boa! Vejo isso hoje à noite e te falo.", timeout=6000)
         # mensagem de colega em outro canal (chega ~7 s após o login)
-        expect(pg.locator("#b-chat")).to_have_text("5", timeout=9000)
+        expect(pg.locator("#b-chat")).to_have_text("6", timeout=9000)
         pg.screenshot(path=str(SHOTS / "ui-3-conversa.png"))
         # apagar a própria mensagem pelo diálogo do app
         pg.click(".msg.minha .txt >> text=Teste do app")
         expect(pg.locator(".dialogo")).to_contain_text("Apagar esta mensagem?")
         pg.click(".dialogo [data-r='1']")
         expect(pg.locator(".msg.minha .txt:has-text('Teste do app')")).to_have_count(0)
+        # menção: "@an" sugere a Ana; Enter escolhe; a mensagem sai com a menção destacada e gravada
+        ta = pg.locator(".compor textarea")
+        ta.click()
+        ta.press_sequentially("Valeu @an")
+        expect(pg.locator("#sugestoes .sug")).to_have_count(1)
+        expect(pg.locator("#sugestoes .sug.ativo")).to_contain_text("Ana Souza")
+        pg.screenshot(path=str(SHOTS / "ui-3b-mencao.png"))
+        ta.press("Enter")
+        expect(pg.locator("#sugestoes")).to_be_hidden()
+        assert ta.input_value() == "Valeu @Ana Souza ", ta.input_value()
+        ta.press_sequentially("confere a solda?")
+        pg.click(".enviar")
+        expect(pg.locator(".msg.minha .mencao").last).to_have_text("@Ana Souza")
+        ultima = pg.evaluate("() => Omega.db.t.mensagens.at(-1)")
+        assert ultima["mencoes"] == ["u-ana"] and ultima["texto"] == "Valeu @Ana Souza confere a solda?", ultima
+        # digitada à mão, só com o primeiro nome (único na equipe), também conta
+        ta.fill("@bruno e @Gabriela Alves, amanhã 8h no lab")
+        pg.click(".enviar")
+        expect(pg.locator(".msg.minha .mencao")).to_have_count(3)
+        assert sorted(pg.evaluate("() => Omega.db.t.mensagens.at(-1).mencoes")) == ["u-bruno", "u-gabi"]
         pg.click(".voltar")
-        expect(pg.locator(".canal:has-text('eletrica') .contador")).to_have_text("1")
+        expect(pg.locator(".canal:has-text('eletrica') .contador:not(.cita)")).to_have_text("2")
+        pg.click(".canal:has-text('eletrica')")
+        expect(pg.locator(".msg.cita-eu .mencao")).to_have_text("@Você (demo)")
+        pg.click(".voltar")
+        expect(pg.locator(".canal:has-text('eletrica') .contador")).to_have_count(0)
 
         # canal novo (admin), com nome normalizado
         pg.click("#btn-topo")
@@ -130,8 +156,23 @@ def main():
         ics = Path(d.value.path()).read_text(encoding="utf-8")
         assert ics.startswith("BEGIN:VCALENDAR") and "BEGIN:VALARM" in ics and "TRIGGER:-PT60M" in ics, ics[:200]
         pg.screenshot(path=str(SHOTS / "ui-5-reuniao.png"))
+        expect(pg.locator("#bloco-chamada")).to_contain_text("abre 30 min antes")
         pg.click("#folha-fundo", position={"x": 20, "y": 20})
         expect(pg.locator(".reuniao >> nth=0")).to_contain_text("você: Vou")
+        # chamada da reunião passada: 5 de 6; marcar o Diego e salvar
+        pg.click(".reuniao[data-r='3']")
+        expect(pg.locator("#bloco-chamada")).to_contain_text("5 presentes de 6")
+        pg.click("#fazer-chamada")
+        expect(pg.locator(".chamada-item")).to_have_count(6)
+        expect(pg.locator("#ch-salvar")).to_have_text("Salvar chamada · 5 presentes")
+        pg.locator(".chamada-item:has-text('Diego Rocha') input").check()
+        expect(pg.locator("#ch-salvar")).to_have_text("Salvar chamada · 6 presentes")
+        pg.wait_for_timeout(450)
+        pg.screenshot(path=str(SHOTS / "ui-5b-chamada.png"))
+        pg.click("#ch-salvar")
+        expect(pg.locator("#bloco-chamada")).to_contain_text("6 presentes de 6")
+        assert pg.evaluate("() => Omega.db.t.chamada.find((c) => c.membro_id === 'u-diego').presente") is True
+        pg.click("#folha-fundo", position={"x": 20, "y": 20})
         pg.click("#btn-topo")
         pg.fill("input[name=titulo]", "Visita técnica")
         pg.fill("input[name=local]", "Laboratório")
@@ -162,6 +203,27 @@ def main():
         expect(pg.locator(".pendente")).to_have_count(1)
         expect(pg.locator("#b-equipe")).to_have_text("1")
         pg.screenshot(path=str(SHOTS / "ui-7-equipe.png"), full_page=True)
+
+        # frequência: resumo do ano e relatório da equipe com planilha
+        expect(pg.locator("#minha-freq")).to_contain_text("Este ano: 1 de 1 reuniões com chamada (100%) · 1h30")
+        pg.click("#freq")
+        expect(pg.locator(".tab-freq tbody tr")).to_have_count(7)
+        expect(pg.locator(".tab-freq tr:has-text('Diego Rocha')")).to_contain_text("1/1")
+        expect(pg.locator(".tab-freq tr:has-text('Eduarda Pires')")).to_contain_text("—")
+        pg.wait_for_timeout(450)  # folha terminando de subir
+        pg.locator("#folha").screenshot(path=str(SHOTS / "ui-7b-frequencia.png"))
+        with pg.expect_download() as d:
+            pg.click("#freq-csv")
+        csv = Path(d.value.path()).read_bytes().decode("utf-8")
+        assert csv.startswith("\ufeffNome;Área;Reuniões com chamada;Presenças;Faltas;Frequência (%);Horas\r\n"), csv[:120]
+        assert "Diego Rocha;Marketing;1;1;0;100;1,5\r\n" in csv and "Eduarda Pires;Elétrica;0;0;0;;0,0\r\n" in csv, csv
+        assert d.value.suggested_filename.startswith("frequencia-ohmega-"), d.value.suggested_filename
+        pg.fill("input[name=de]", "2000-01-01")
+        pg.fill("input[name=ate]", "2000-01-31")
+        pg.click("#f-freq button")
+        expect(pg.locator("#freq-tab")).to_contain_text("Nenhuma chamada no período")
+        expect(pg.locator("#freq-csv")).to_be_disabled()
+        pg.click("#folha-fundo", position={"x": 20, "y": 20})
 
         # notificações: na demonstração explica; preferência do chat salva no perfil
         expect(pg.locator(".nota:has-text('demonstração as notificações')")).to_have_count(1)
@@ -194,7 +256,7 @@ def main():
     if erros:
         print("ERROS NO CONSOLE:\n  " + "\n  ".join(erros))
         return 1
-    print("UI OK: login, chat (envio, resposta, canal novo), tarefas, metas, reuniões (.ics), avisos, aprovação, sair")
+    print("UI OK: login, chat (envio, resposta, menções, canal novo), tarefas, metas, reuniões (.ics, chamada), avisos, aprovação, frequência (CSV), sair")
     return 0
 
 

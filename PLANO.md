@@ -1,4 +1,4 @@
-# OHMEGA UFMT — app: brief, revisão e plano (v1.3)
+# OHMEGA UFMT — app: brief, revisão e plano (v1.4)
 
 ## 1. Brief do app
 
@@ -7,8 +7,8 @@
 - **Quem usa:** membros aprovados. Admins (diretoria) aprovam cadastros, moderam e publicam aviso urgente.
 - **Regras fixas:** custo zero; iPhone e Android sem loja; dados protegidos no banco (não no app);
   ninguém vê nada antes de ser aprovado; identidade visual OHMEGA.
-- **Módulos:** Chat por canais · Tarefas e metas · Reuniões (presença e lembrete) · Avisos · Equipe
-  (aprovação, papéis, senha provisória, notificações).
+- **Módulos:** Chat por canais (com menções @nome) · Tarefas e metas · Reuniões (presença, lembrete e chamada) · Avisos ·
+  Equipe (aprovação, papéis, senha provisória, notificações, frequência e horas).
 - **Fora do escopo por enquanto:** fotos e arquivos, chamada de vídeo, integração com WhatsApp.
 - **Pronto quando:** link no ar; Lucas admin; 3 membros usando; notificação chegando no Android e no iPhone.
 
@@ -24,6 +24,10 @@
 | Plano Free pausa após 7 dias sem uso | App fora do ar nas férias | Ping a cada 3 dias pelo GitHub Actions |
 | "Esqueci a senha" dependia de e-mail que não chega aos membros | Membro trancado fora | Admin gera senha provisória no app |
 | Testes só rodavam na minha máquina | Mudança futura quebrando regra de acesso sem ninguém ver | Testes no GitHub a cada mudança |
+| v1.4 · Push no iPhone dependia do service worker acordar | Notificação perdida e risco de o iOS cortar a permissão | Formato Declarative Web Push (iOS 18.4+): o sistema mostra sozinho; os outros navegadores leem o mesmo JSON |
+| v1.4 · Sem política de segurança de conteúdo | Um script injetado poderia carregar código de fora | CSP: só scripts do próprio site; conexões só com o Supabase |
+| v1.4 · Horas de extensão anotadas à mão | Certificado de horas sem base confiável | Chamada por reunião + relatório por período com CSV |
+| v1.4 · Notificação podia abrir endereço de fora | Link indevido num push | Service worker só abre páginas do próprio app |
 
 ## 3. Arquitetura
 
@@ -42,8 +46,9 @@ GitHub: código, site (Pages), testes e ping anti-pausa.
   servidor; cada item notifica uma vez; só envia para os serviços oficiais dos navegadores; aparelho que saiu é limpo.
 - **Folga do plano grátis:** 500 MB de banco, 5 GB de tráfego, 200 conexões em tempo real, 500 mil chamadas de função/mês
   (o agendador usa ~4.300).
-- **Testes:** 36 automáticos (regras do banco em Postgres real, camada de dados, notificações em Node e Deno)
-  + o app inteiro clicado em modo demonstração.
+- **Testes:** 44 automáticos (regras do banco em Postgres real, migração v1.3.1 → v1.4 idêntica a instalação nova,
+  camada de dados, notificações em Node e Deno) + o app inteiro clicado em modo demonstração.
+- **Atualizações sem perder dados:** cada versão que muda o banco traz `supabase/migracao-X.Y.sql`.
 
 ## 4. Lançamento (quando você avisar)
 
@@ -63,11 +68,11 @@ GitHub: código, site (Pages), testes e ping anti-pausa.
 
 ## 5. Próximos passos (por prioridade)
 
-1. **Menções @nome** com notificação direta, mesmo com o chat silenciado (curto).
-2. **Caçador de Editais → app:** o robô posta os editais novos no #patrocinio toda semana (curto).
-3. **Enquetes** no chat para decisões rápidas (curto).
-4. **Exportar dados** (CSV) e backup semanal automático (curto).
-5. **Fotos e arquivos** no chat e nas tarefas (Storage grátis de 1 GB) (médio).
-6. **Frequência nas reuniões** por membro (curto).
-7. **Captcha no cadastro** se aparecer spam (curto).
-8. **Domínio próprio** (custo do registro do domínio).
+Feito na v1.4: menções @nome · chamada e frequência com horas (CSV) · push declarativo no iPhone · CSP.
+
+1. **Caçador de Editais → app:** o robô posta os editais novos no #patrocinio toda semana (curto).
+2. **Enquetes** no chat para decisões rápidas (curto).
+3. **Backup semanal** automático dos dados (curto).
+4. **Fotos e arquivos** no chat e nas tarefas (Storage grátis de 1 GB) (médio).
+5. **Captcha no cadastro** se aparecer spam (curto).
+6. **Domínio próprio** (custo do registro do domínio).

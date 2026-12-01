@@ -6,6 +6,24 @@ export const LEMBRETE_DE = 45 * MIN; // lembrete de reunião: entre 45 e 75 min 
 export const LEMBRETE_ATE = 75 * MIN;
 
 const corta = (t, n) => { const s = String(t || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+export const MAX_MENCOES = 30;
+
+/**
+ * Conteúdo enviado ao aparelho. Com o endereço do app, usa o formato "Declarative Web Push" (web_push 8030):
+ * o iPhone (iOS 18.4+) e o Safari mostram a notificação sem acordar o service worker; Chrome, Edge e Firefox
+ * entregam o mesmo JSON ao sw.js, que entende os dois formatos. Sem endereço válido, vai o formato simples.
+ * @param {{ titulo: string, corpo?: string, url?: string, tag?: string }} msg
+ * @param {string} [urlApp] endereço público do app (https)
+ */
+export function montarCarga(msg, urlApp) {
+  let destino = '';
+  try { if (urlApp && /^https:\/\//i.test(urlApp)) destino = new URL(msg.url || './', urlApp).href; } catch (_) { destino = ''; }
+  if (!destino.startsWith('https://')) return { titulo: msg.titulo, corpo: msg.corpo || '', url: msg.url || './', tag: msg.tag };
+  /** @type {Record<string, string>} */
+  const n = { title: msg.titulo, body: msg.corpo || '', navigate: destino, lang: 'pt-BR', dir: 'ltr' };
+  if (msg.tag) n.tag = msg.tag;
+  return { web_push: 8030, notification: n };
+}
 
 /** @param {{ dados: any, enviar: Function, agora?: () => number, fuso?: string, hostValido?: (url: string) => boolean }} cfg */
 export function criarNucleo({ dados, enviar, agora = () => Date.now(), fuso = 'America/Cuiaba', hostValido = () => true }) {
@@ -87,10 +105,21 @@ export function criarNucleo({ dados, enviar, agora = () => Date.now(), fuso = 'A
       }, { ttl: 2 * 86400 })) };
     }
     const canal = await dados.canal(item.canal_id);
-    return { status: 200, ...(await distribuir(outros.filter((m) => m.notif_chat !== false).map((m) => m.id), {
-      titulo: `#${canal ? canal.nome : 'chat'} · ${nome}`, corpo: corta(item.texto, 160),
+    const nomeCanal = `#${canal ? canal.nome : 'chat'}`;
+    // quem foi mencionado (@nome) recebe mesmo com as mensagens do chat desligadas
+    const podem = new Set(outros.map((m) => m.id));
+    const citados = [...new Set(Array.isArray(item.mencoes) ? item.mencoes : [])].filter((m) => podem.has(m)).slice(0, MAX_MENCOES);
+    const jaCitado = new Set(citados);
+    const r1 = await distribuir(citados, {
+      titulo: `${nome} mencionou você · ${nomeCanal}`, corpo: corta(item.texto, 160),
+      url: `./#chat/${item.canal_id}`, tag: `mencao-${id}`,
+    }, { urgencia: 'high', ttl: 86400 });
+    const r2 = await distribuir(outros.filter((m) => m.notif_chat !== false && !jaCitado.has(m.id)).map((m) => m.id), {
+      titulo: `${nomeCanal} · ${nome}`, corpo: corta(item.texto, 160),
       url: `./#chat/${item.canal_id}`, tag: `chat-${item.canal_id}`,
-    }, { ttl: 6 * 3600, topico: `chat-${item.canal_id}` })) };
+    }, { ttl: 6 * 3600, topico: `chat-${item.canal_id}` });
+    const total = { status: 200, enviados: r1.enviados + r2.enviados, falhas: r1.falhas + r2.falhas, removidas: r1.removidas + r2.removidas };
+    return citados.length ? { ...total, mencionados: citados.length } : total;
   }
 
   return { processar };

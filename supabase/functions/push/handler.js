@@ -1,5 +1,5 @@
 // Atende as chamadas da função "push": do app (com o login do membro) e do agendador (com o segredo).
-import { criarNucleo } from './nucleo.js';
+import { criarNucleo, montarCarga } from './nucleo.js';
 import { criarDados } from './dados.js';
 import { enviarPush, HOSTS_PUSH } from './webpush.js';
 
@@ -35,12 +35,14 @@ export function criarHandler({ url, chave, agora, hostValido = (u) => HOSTS_PUSH
     try {
       const pedido = await req.json().catch(() => ({}));
       const dados = criarDados(url, chave);
+      await dados.precarregar(['segredo_agendador', 'fuso', 'url_app', 'vapid_assunto', 'vapid']);
       const segredo = req.headers.get('x-segredo');
       const agendador = !!segredo && iguais(segredo, (await dados.config('segredo_agendador')) || '');
       const usuario = agendador ? null : await quemChamou(req);
+      const urlApp = (await dados.config('url_app')) || (await dados.config('vapid_assunto')) || '';
       const nucleo = criarNucleo({
         dados, agora, hostValido, fuso: (await dados.config('fuso')) || 'America/Cuiaba',
-        enviar: async (insc, msg, op) => enviarPush(insc, msg, await dados.vapid(), op),
+        enviar: async (insc, msg, op) => enviarPush(insc, montarCarga(msg, urlApp), await dados.vapid(), op),
       });
       const { status, ...corpo } = await nucleo.processar(pedido, { usuario, agendador });
       return json(status, corpo);

@@ -78,7 +78,9 @@ input, select, textarea { width: 100%; font: 500 16px/1.35 var(--sans); color: v
 input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--ink); }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--ink); box-shadow: 0 0 0 3px var(--acc-tint); }
 textarea { resize: vertical; }
-.duas { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.duas { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.duas > * { min-width: 0; }
+input[type=date], input[type=time] { min-width: 0; -webkit-appearance: none; appearance: none; min-height: 44px; }
 .form > .btn.pequeno { align-self: flex-start; }
 #toast { box-shadow: 0 6px 24px rgba(17, 20, 24, .18); }
 
@@ -210,3 +212,23 @@ label.interruptor input { flex: 0 0 auto; padding: 0; accent-color: var(--acc-fo
 .dialogo-fundo { position: fixed; inset: 0; background: rgba(17, 20, 24, .45); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 60; }
 .dialogo { background: #fff; border-radius: 14px; padding: 18px 18px 6px; width: 100%; max-width: 380px; box-shadow: 0 12px 40px rgba(17, 20, 24, .25); }
 .dialogo p { margin: 0 0 4px; font-size: 16px; }
+
+/* ---------- v1.4: menções, chamada e frequência */
+.compor { position: relative; }
+.sugestoes { position: absolute; left: 10px; right: 10px; bottom: calc(100% + 4px); background: #fff; border: 1.5px solid var(--line); border-radius: 12px;
+  box-shadow: 0 8px 28px rgba(17, 20, 24, .14); max-height: 264px; overflow-y: auto; z-index: 5; padding: 4px 0; }
+.sug { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 12px; text-align: left; }
+.sug .corpo { display: flex; flex-direction: column; min-width: 0; }
+.sug.ativo, .sug:hover { background: var(--soft); }
+.mencao { font-weight: 700; color: var(--acc-forte); background: var(--acc-tint); border-radius: 4px; padding: 0 3px; }
+.msg.cita-eu .bolha { box-shadow: inset 3px 0 0 var(--acc); }
+.contador.cita { background: var(--ink); color: #fff; margin-right: 4px; }
+.lista-chamada { margin-top: 4px; }
+.chamada-item { cursor: pointer; }
+.chamada-item input[type=checkbox] { flex: 0 0 auto; width: 24px; height: 24px; padding: 0; accent-color: var(--acc-forte); }
+.form-chamada .btn { width: 100%; margin-top: 16px; }
+.tab-freq { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
+.tab-freq th { font: 700 9.5px/1.2 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--graf); text-align: left; padding: 6px 4px; border-bottom: 2px solid var(--acc); }
+.tab-freq td { padding: 9px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.tab-freq td .l2 { display: block; font-size: 12.5px; }
+.tab-freq th:not(:first-child), .tab-freq .num { text-align: right; white-space: nowrap; font-family: var(--mono); }

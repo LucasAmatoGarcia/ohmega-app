@@ -44,6 +44,14 @@ export function criarDados(urlProjeto, chave) {
       return req(`reunioes?select=id,titulo,inicio,local,link&inicio=gte.${q(de)}&inicio=lt.${q(ate)}&order=inicio`);
     },
     async presencas(reuniaoId) { return req(`presencas?select=membro_id,resposta&reuniao_id=eq.${Number(reuniaoId)}`); },
+    /** Lê várias chaves de configuração numa consulta só (cada pedido à função faz uma ida ao banco a menos por chave). */
+    async precarregar(nomes) {
+      const faltam = nomes.filter((n) => !(n in cfg));
+      if (!faltam.length) return;
+      const linhas = await req(`config_privada?select=chave,valor&chave=in.(${faltam.map(q).join(',')})`);
+      for (const n of faltam) cfg[n] = null;
+      for (const l of linhas || []) if (faltam.includes(l.chave)) cfg[l.chave] = l.valor;
+    },
     async config(nome) {
       if (!(nome in cfg)) cfg[nome] = ((await req(`config_privada?select=valor&chave=eq.${q(nome)}`))[0] || {}).valor ?? null;
       return cfg[nome];

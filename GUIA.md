@@ -40,13 +40,24 @@ GitHub: guarda o código, publica o site (Pages), roda os testes e chama o banco
 7. **Primeiro acesso:** abra o site e **crie a sua conta primeiro**: o primeiro cadastro vira **admin**.
    Depois mande o link para a equipe e aprove cada um em **Equipe › Aguardando aprovação**.
 
+**Atualizar um app já no ar:** rode no SQL Editor o arquivo `supabase/migracao-X.Y.sql` da versão nova (a v1.4 traz
+`migracao-1.4.sql`), publique de novo a função `push` e envie o código para o GitHub. Instalação nova não precisa:
+o `schema.sql` já tem tudo. O endereço que as notificações abrem vem de `vapid_assunto` (em `agendador.sql`);
+para usar outro, grave a chave `url_app` em `config_privada`.
+
 ## Para os membros
 
 - **Instalar:** iPhone: Safari › Compartilhar › **Adicionar à Tela de Início**. Android: Chrome › ⋮ › **Instalar app**.
 - **Ativar notificações:** abra o app instalado › **Equipe › Ativar notificações** › Permitir. No iPhone só funciona
   com o app instalado na Tela de Início (iOS 16.4 ou mais novo).
-- Avisos, reuniões novas e o lembrete 1 h antes de cada reunião chegam sempre; as mensagens do chat podem ser
-  desligadas em **Equipe › Avisar também as mensagens do chat**.
+- Avisos, reuniões novas, **menções a você** e o lembrete 1 h antes de cada reunião chegam sempre; as demais
+  mensagens do chat podem ser desligadas em **Equipe › Avisar também as mensagens do chat**.
+- **Mencionar alguém:** no chat, digite **@** e escolha a pessoa (ou escreva @Nome). Ela recebe notificação mesmo
+  com o chat desligado, e o canal mostra **@** até ela ler.
+- **Chamada:** quem criou a reunião (ou um admin) abre a reunião › **Fazer chamada** (libera 30 min antes do início).
+  Já vem marcado quem respondeu "Vou"; é só conferir e salvar. Cada membro vê só a própria presença.
+- **Frequência e horas:** **Equipe › Frequência** mostra a sua no ano; o admin vê a equipe toda por período e baixa
+  a planilha (CSV, abre no Excel) para declarações e certificados de horas de extensão.
 - **Esqueceu a senha:** peça a um admin (veja abaixo).
 
 ## Quem pode o quê
@@ -58,6 +69,8 @@ GitHub: guarda o código, publica o site (Pages), roda os testes e chama o banco
 | Criar e apagar canais | não | sim |
 | Aviso **urgente** | não | sim |
 | Aprovar membros, dar admin, tirar acesso, gerar senha provisória | não | sim |
+| Fazer a chamada | só nas reuniões que criou | sim |
+| Ver frequência e horas | só a própria | da equipe toda (e baixar CSV) |
 
 ## Socorro
 
@@ -106,4 +119,5 @@ cd tests && npm install && node --test   # regras do banco (Postgres real), cama
 python3 tests/ui_test.py                 # interface completa em modo demonstração (Playwright + Chrome)
 ```
 
-O GitHub roda o `node --test` a cada mudança (`.github/workflows/testes.yml`).
+O GitHub roda o `node --test` a cada mudança (`.github/workflows/testes.yml`). O teste `migracao.test.mjs` confere
+que a migração aplicada sobre o banco da versão anterior (`tests/base/`) fica idêntica a uma instalação nova.

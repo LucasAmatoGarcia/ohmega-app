@@ -6,7 +6,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as jose from 'jose';
 import { gerarChavesVapid, enviarPush, deB64url, b64url, HOSTS_PUSH } from '../supabase/functions/push/webpush.js';
-import { criarNucleo, LEMBRETE_DE } from '../supabase/functions/push/nucleo.js';
+import { criarNucleo, montarCarga, LEMBRETE_DE } from '../supabase/functions/push/nucleo.js';
 import { criarDados } from '../supabase/functions/push/dados.js';
 import { criarHandler } from '../supabase/functions/push/handler.js';
 import { criarMock } from './mock_supabase.mjs';
@@ -34,9 +34,14 @@ function tabelasBase() {
       { id: 6, titulo: 'Revisão do BMS', inicio: iso(AGORA + 60 * MIN), local: null, link: 'https://meet.example/abc', criado_por: 'u-ana', criado_em: iso(AGORA - 86400e3) },
       { id: 7, titulo: 'Mais tarde', inicio: iso(AGORA + 100 * MIN), local: null, link: null, criado_por: 'u-ana', criado_em: iso(AGORA - 86400e3) },
     ],
-    mensagens: [{ id: 9, canal_id: 3, texto: 'Chegaram as células LFP!', autor_id: 'u-lucas', criado_em: iso(AGORA - 5e3) }],
+    mensagens: [
+      { id: 9, canal_id: 3, texto: 'Chegaram as células LFP!', autor_id: 'u-lucas', mencoes: [], criado_em: iso(AGORA - 5e3) },
+      { id: 10, canal_id: 3, texto: '@Beto Lima mede a resistência interna amanhã?', autor_id: 'u-lucas',
+        mencoes: ['u-beto', 'u-beto', 'u-novo', 'u-lucas', 'u-fantasma'], criado_em: iso(AGORA - 3e3) },
+    ],
     presencas: [{ reuniao_id: 6, membro_id: 'u-beto', resposta: 'nao_vou' }, { reuniao_id: 6, membro_id: 'u-ana', resposta: 'vou' }],
-    push_inscricoes: [], push_enviados: [], config_privada: [{ chave: 'segredo_agendador', valor: 's3gr3d0-do-cron' }],
+    push_inscricoes: [], push_enviados: [],
+    config_privada: [{ chave: 'segredo_agendador', valor: 's3gr3d0-do-cron' }, { chave: 'url_app', valor: 'https://exemplo.github.io/ohmega-app/' }],
   };
 }
 
@@ -144,6 +149,32 @@ test('núcleo: mensagem respeita "notificar mensagens do chat" e reunião mostra
   assert.match(envios[0].msg.corpo, /às 17:00 · LAB 3$/);
 });
 
+test('núcleo: menção (@nome) chega a quem desligou o chat; nunca ao autor nem a quem não é aprovado', async () => {
+  const { nucleo, envios } = nucleoFalso();
+  const r = await nucleo.processar({ acao: 'mensagem', id: 10 }, { usuario: 'u-lucas' });
+  assert.equal(r.mencionados, 1);
+  const beto = envios.filter((e) => e.para === 'e-beto');
+  assert.equal(beto.length, 1, 'Beto recebe só a menção, uma vez');
+  assert.deepEqual(beto[0].msg, { titulo: 'Lucas mencionou você · #eletrica', corpo: '@Beto Lima mede a resistência interna amanhã?', url: './#chat/3', tag: 'mencao-10' });
+  assert.equal(beto[0].op.urgencia, 'high');
+  assert.deepEqual(envios.filter((e) => e.para.startsWith('e-ana')).map((e) => e.msg.titulo), ['#eletrica · Lucas', '#eletrica · Lucas']);
+  assert.ok(!envios.some((e) => e.para === 'e-lucas' || e.para === 'e-novo'));
+  assert.equal((await nucleo.processar({ acao: 'mensagem', id: 9 }, { usuario: 'u-lucas' })).mencionados, undefined);
+});
+
+test('carga: formato declarativo (iPhone) com endereço absoluto; formato simples sem endereço', () => {
+  const msg = { titulo: 'Aviso · Oi', corpo: 'Tudo certo', url: './#chat/3', tag: 'chat-3' };
+  assert.deepEqual(montarCarga(msg, 'https://exemplo.github.io/ohmega-app/'), {
+    web_push: 8030,
+    notification: { title: 'Aviso · Oi', body: 'Tudo certo', navigate: 'https://exemplo.github.io/ohmega-app/#chat/3', lang: 'pt-BR', dir: 'ltr', tag: 'chat-3' },
+  });
+  assert.equal(montarCarga({ titulo: 'x' }, 'https://exemplo.github.io/ohmega-app/').notification.navigate, 'https://exemplo.github.io/ohmega-app/');
+  assert.equal('tag' in montarCarga({ titulo: 'x' }, 'https://a.b/').notification, false);
+  for (const ruim of ['', null, 'http://exemplo.com/', 'mailto:a@b.c', 'javascript:alert(1)', 'nada']) {
+    assert.deepEqual(montarCarga(msg, ruim), { titulo: 'Aviso · Oi', corpo: 'Tudo certo', url: './#chat/3', tag: 'chat-3' }, String(ruim));
+  }
+});
+
 test('núcleo: lembrete 1 h antes, sem quem disse "não vou", uma vez por reunião', async () => {
   const { nucleo, envios } = nucleoFalso();
   const r = await nucleo.processar({ acao: 'lembretes' }, { agendador: true });
@@ -183,6 +214,13 @@ test('dados: consultas REST, chave VAPID criada uma vez e guardada, cabeçalhos 
     await d.removerInscricoes([mock.tabelas.push_inscricoes[0].endpoint]);
     assert.deepEqual(mock.tabelas.push_inscricoes.map((i) => i.membro_id), ['u-beto']);
     assert.ok(mock.pedidos.every((p) => p.auth === `Bearer ${mock.chave}`));
+    const d2 = criarDados(mock.base, mock.chave);
+    const antes = mock.pedidos.length;
+    await d2.precarregar(['segredo_agendador', 'url_app', 'nao_existe']);
+    assert.equal(mock.pedidos.length, antes + 1, 'várias chaves numa consulta só');
+    assert.deepEqual([await d2.config('segredo_agendador'), await d2.config('url_app'), await d2.config('nao_existe')],
+      ['s3gr3d0-do-cron', 'https://exemplo.github.io/ohmega-app/', null]);
+    assert.equal(mock.pedidos.length, antes + 1, 'depois vem do cache');
   } finally { await mock.fechar(); }
   const mockNovo = await criarMock({ tabelas: tabelasBase(), chave: 'sb_secret_abc' });
   try { // chave nova (sb_secret_...) vai só no cabeçalho apikey, sem Authorization
@@ -198,7 +236,9 @@ async function cenarioCompleto(chamar, mock) {
   assert.equal(r1.status, 200);
   assert.deepEqual(r1.corpo, { enviados: 2, falhas: 1, removidas: 1 });
   assert.deepEqual(mock.recebidos.map((r) => r.endpoint).sort(), [fone.ana.endpoint, fone.beto.endpoint].sort());
-  assert.equal(mock.recebidos[0].msg.titulo, 'URGENTE · Reunião geral amanhã');
+  assert.deepEqual(mock.recebidos[0].msg, { web_push: 8030, notification: {
+    title: 'URGENTE · Reunião geral amanhã', body: 'Todos no laboratório.', navigate: 'https://exemplo.github.io/ohmega-app/#avisos',
+    lang: 'pt-BR', dir: 'ltr', tag: 'aviso-1' } });
   assert.equal(mock.tabelas.push_inscricoes.length, 3);
   const r2 = await chamar({ acao: 'chave' }, { Authorization: 'Bearer tok.en.ana' });
   assert.equal(deB64url(r2.corpo.chave).length, 65);
@@ -209,7 +249,15 @@ async function cenarioCompleto(chamar, mock) {
   const r3 = await chamar({ acao: 'lembretes' }, { 'x-segredo': 's3gr3d0-do-cron' });
   assert.deepEqual(r3.corpo, { enviados: 2, falhas: 0, removidas: 0, reunioes: 1 });
   assert.deepEqual(mock.recebidos.map((r) => r.endpoint).sort(), [fone.ana.endpoint, fone.lucas.endpoint].sort());
-  assert.equal(mock.recebidos[0].msg.titulo, 'Reunião às 18:00 · Revisão do BMS'); // fuso de Cuiabá no runtime
+  assert.equal(mock.recebidos[0].msg.notification.title, 'Reunião às 18:00 · Revisão do BMS'); // fuso de Cuiabá no runtime
+  mock.recebidos.length = 0;
+  const r4 = await chamar({ acao: 'mensagem', id: 10 }, { Authorization: 'Bearer tok.en.lucas' });
+  assert.deepEqual(r4.corpo, { enviados: 2, falhas: 0, removidas: 0, mencionados: 1 });
+  const porAparelho = Object.fromEntries(mock.recebidos.map((r) => [r.endpoint, r.msg.notification]));
+  assert.equal(porAparelho[fone.beto.endpoint].title, 'Lucas mencionou você · #eletrica');
+  assert.equal(porAparelho[fone.beto.endpoint].navigate, 'https://exemplo.github.io/ohmega-app/#chat/3');
+  assert.equal(porAparelho[fone.ana.endpoint].title, '#eletrica · Lucas');
+  assert.equal(mock.recebidos.find((r) => r.endpoint === fone.beto.endpoint).cab.urgency, 'high');
 }
 
 test('só envia para os serviços de push dos navegadores', () => {

@@ -125,6 +125,33 @@ test('senha provisória e notificações push: rpc e função com os nomes certo
   assert.deepEqual(ops(ultima()), [['select', '*'], ['eq', 'canal_id', 3], ['lt', 'criado_em', '2026-01-01'], ['order', 'criado_em', { ascending: false }], ['limit', 100]]);
 });
 
+test('chamada em lote e relatório de frequência', async () => {
+  const linhas = [{ reuniao_id: 7, membro_id: 'a', presente: true }, { reuniao_id: 7, membro_id: 'b', presente: false }];
+  const r = await db.upsertVarios('chamada', linhas, 'reuniao_id,membro_id');
+  assert.equal(r.length, 1);
+  assert.deepEqual(ops(ultima()), [['upsert', linhas, { onConflict: 'reuniao_id,membro_id' }], ['select']]);
+  const antes = registro.length;
+  assert.equal((await db.upsertVarios('chamada', [], 'reuniao_id,membro_id')).length, 0);
+  assert.equal(registro.length, antes, 'lista vazia não chama o banco');
+  await db.frequencia('2026-01-01T03:00:00.000Z', '2026-12-02T03:00:00.000Z');
+  assert.deepEqual(JSON.parse(JSON.stringify(ultima())), ['rpc', 'frequencia', { de: '2026-01-01T03:00:00.000Z', ate: '2026-12-02T03:00:00.000Z' }]);
+  assert.equal(O.traduzErro({ message: 'new row violates check constraint "mensagens_mencoes_max"' }).message, 'Menções demais numa mensagem (máximo 30).');
+});
+
+test('demonstração: chamada, frequência e menções', async () => {
+  const demo = O.criarDB({ SUPABASE_URL: '', SUPABASE_KEY: '', DEMO_SIMULAR: false });
+  const f = await demo.frequencia('2000-01-01T00:00:00Z', '2999-01-01T00:00:00Z');
+  const diego = f.find((x) => x.membro_id === 'u-diego');
+  assert.deepEqual([diego.reunioes, diego.presencas, diego.minutos], [1, 0, 0]);
+  assert.deepEqual(f.find((x) => x.membro_id === 'u-ana').minutos, 90);
+  await demo.upsertVarios('chamada', [{ reuniao_id: 3, membro_id: 'u-diego', presente: true }], 'reuniao_id,membro_id');
+  const f2 = await demo.frequencia('2000-01-01T00:00:00Z', '2999-01-01T00:00:00Z');
+  assert.equal(f2.find((x) => x.membro_id === 'u-diego').presencas, 1);
+  assert.equal((await demo.frequencia('2000-01-01T00:00:00Z', '2000-02-01T00:00:00Z')).length, 0);
+  const m = await demo.inserir('mensagens', { canal_id: 1, texto: 'oi' });
+  assert.equal(JSON.stringify(m.mencoes), '[]');
+});
+
 test('sem URL/chave abre em demonstração', () => {
   const demo = O.criarDB({ SUPABASE_URL: '', SUPABASE_KEY: '', DEMO_SIMULAR: false });
   assert.equal(demo.modo, 'demo');

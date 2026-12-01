@@ -205,6 +205,48 @@ test('reunião: link só http(s)', async () => {
   await como(ADMIN, (tx) => tx.query(sql('https://meet.google.com/abc-defg-hij')));
 });
 
+test('chamada: admin ou quem criou a reunião marca; os outros só veem', async () => {
+  const reu = (await como(ANA, (tx) => tx.query(`insert into public.reunioes (titulo, inicio) values ('Treino', now() - interval '1 hour') returning id`))).rows[0].id;
+  const reuAdmin = (await como(ADMIN, (tx) => tx.query(`insert into public.reunioes (titulo, inicio) values ('Geral', now() - interval '2 hours') returning id`))).rows[0].id;
+  await como(ANA, (tx) => tx.query(`insert into public.chamada (reuniao_id, membro_id, presente) values (${reu}, '${ADMIN}', true), (${reu}, '${ANA}', true)`));
+  assert.equal((await db.query(`select marcado_por from public.chamada where reuniao_id = ${reu} limit 1`)).rows[0].marcado_por, ANA);
+  await falha(como(ANA, (tx) => tx.query(`insert into public.chamada (reuniao_id, membro_id, presente) values (${reuAdmin}, '${ANA}', true)`)), /row-level security/);
+  await como(ADMIN, (tx) => tx.query(`insert into public.chamada (reuniao_id, membro_id, presente) values (${reu}, '${ANA}', false)
+      on conflict (reuniao_id, membro_id) do update set presente = excluded.presente`));
+  const d = (await db.query(`select presente, marcado_por from public.chamada where reuniao_id = ${reu} and membro_id = '${ANA}'`)).rows[0];
+  assert.deepEqual([d.presente, d.marcado_por], [false, ADMIN]);
+  await como(ADMIN, (tx) => tx.query(`update public.chamada set marcado_por = '${ANA}' where reuniao_id = ${reu} and membro_id = '${ADMIN}'`));
+  assert.equal((await db.query(`select marcado_por from public.chamada where reuniao_id = ${reu} and membro_id = '${ADMIN}'`)).rows[0].marcado_por, ADMIN, 'carimbo não se forja');
+  assert.equal((await como(ANA, (tx) => tx.query('select * from public.chamada'))).rows.length, 2, 'quem criou vê a lista da sua reunião');
+  await como(ADMIN, (tx) => tx.query(`insert into public.chamada (reuniao_id, membro_id, presente) values (${reuAdmin}, '${ANA}', true), (${reuAdmin}, '${ADMIN}', true)`));
+  const daAna = (await como(ANA, (tx) => tx.query(`select membro_id from public.chamada where reuniao_id = ${reuAdmin}`))).rows;
+  assert.deepEqual(daAna.map((x) => x.membro_id), [ANA], 'nas outras reuniões, só a própria presença');
+  assert.equal((await como(ADMIN, (tx) => tx.query('select * from public.chamada'))).rows.length, 4);
+  assert.equal((await como(BETO, (tx) => tx.query('select * from public.chamada'))).rows.length, 0);
+  const r1 = await como(ANA, (tx) => tx.query(`delete from public.chamada where reuniao_id = ${reuAdmin}`));
+  assert.equal(r1.affectedRows, 0, 'não apaga chamada de reunião alheia');
+  // frequência: admin vê todos; membro só a própria linha; período filtra pelo início da reunião
+  const de = "now() - interval '1 day'";
+  const freqAdmin = (await como(ADMIN, (tx) => tx.query(`select * from public.frequencia(${de}, now() + interval '1 day') order by membro_id`))).rows;
+  assert.deepEqual(freqAdmin.map((f) => [f.membro_id, f.reunioes, f.presencas]), [[ADMIN, 2, 2], [ANA, 2, 1]]);
+  assert.equal(freqAdmin[0].minutos, 120, 'duas reuniões de 60 min');
+  const freqAna = (await como(ANA, (tx) => tx.query(`select * from public.frequencia(${de}, now() + interval '1 day')`))).rows;
+  assert.deepEqual(freqAna.map((f) => [f.membro_id, f.reunioes, f.presencas, f.minutos]), [[ANA, 2, 1, 60]]);
+  assert.equal((await como(ADMIN, (tx) => tx.query(`select * from public.frequencia(now() - interval '30 minutes', now())`))).rows.length, 0);
+  await falha(db.transaction(async (tx) => { await tx.exec('set local role anon'); return tx.query('select * from public.frequencia(now(), now())'); }), /permission denied/);
+  await falha(db.transaction(async (tx) => { await tx.exec('set local role anon'); return tx.query('select * from public.chamada'); }), /permission denied/);
+  await falha(db.transaction(async (tx) => { await tx.exec('set local role anon'); return tx.query(`select public.pode_fazer_chamada(${reu})`); }), /permission denied/);
+});
+
+test('menções: guardadas na mensagem, no máximo 30', async () => {
+  const m = (await como(ADMIN, (tx) => tx.query(`insert into public.mensagens (canal_id, texto, mencoes) values (1, '@Ana olha isso', array['${ANA}']::uuid[]) returning mencoes`))).rows[0];
+  assert.deepEqual(m.mencoes, [ANA]);
+  const sem = (await como(ADMIN, (tx) => tx.query(`insert into public.mensagens (canal_id, texto) values (1, 'sem menção') returning mencoes`))).rows[0];
+  assert.deepEqual(sem.mencoes, []);
+  const muitas = Array.from({ length: 31 }, () => `'${ANA}'`).join(',');
+  await falha(como(ADMIN, (tx) => tx.query(`insert into public.mensagens (canal_id, texto, mencoes) values (1, 'spam', array[${muitas}]::uuid[])`)), /mensagens_mencoes_max/);
+});
+
 test('rodar o schema de novo não quebra nada', async () => {
   await db.exec(SCHEMA);
   assert.equal((await db.query('select count(*)::int n from public.canais')).rows[0].n, 6);

@@ -28,13 +28,14 @@ window.Omega = window.Omega || {};
       { id: 5, nome: 'competicao', descricao: 'Regulamento, inscrições e viagem', criado_em: h(2000) },
     ];
     let id = 100;
-    const m = (canal, autor, horas, texto) => ({ id: ++id, canal_id: canal, autor_id: autor, texto, criado_em: h(horas) });
+    const m = (canal, autor, horas, texto, mencoes = []) => ({ id: ++id, canal_id: canal, autor_id: autor, texto, mencoes, criado_em: h(horas) });
     const mensagens = [
       m(1, 'u-carla', 30, 'Pessoal, a reunião semanal continua na quinta às 19h. Pauta no app, aba Reuniões.'),
       m(1, 'u-diego', 29, 'Postei o vídeo do protótipo no Instagram, já passou de 2 mil views.'),
       m(1, 'u-eu', 26, 'Ótimo! Vamos usar esses números no kit de patrocínio.'),
       m(2, 'u-gabi', 50, 'Terminei a planilha do pack: 96s, células LFP. Falta conferir a corrente de pico.'),
       m(2, 'u-eu', 48, 'Confere com o limite do inversor e manda aqui. Depois revisamos o BMS juntos.'),
+      m(2, 'u-gabi', 3, '@Você (demo) conferi: a corrente de pico cabe no inversor com folga. Revisa a planilha quando puder?', ['u-eu']),
       m(3, 'u-ana', 20, 'Suspensão traseira soldada. Amanhã começo os furos da carenagem.'),
       m(4, 'u-carla', 10, 'Montei a lista de concessionárias de Cuiabá para visitar. Quem topa ir comigo sexta?'),
       m(4, 'u-diego', 9, 'Eu vou! Levo o banner e o folder.'),
@@ -80,12 +81,16 @@ window.Omega = window.Omega || {};
       { reuniao_id: 1, membro_id: 'u-carla', resposta: 'vou' }, { reuniao_id: 1, membro_id: 'u-diego', resposta: 'talvez' },
       { reuniao_id: 2, membro_id: 'u-gabi', resposta: 'vou' },
     ];
+    // chamada da reunião passada (base do relatório de frequência)
+    const chamada = ['u-eu', 'u-ana', 'u-bruno', 'u-carla', 'u-diego', 'u-gabi'].map((mid) => ({
+      reuniao_id: 3, membro_id: mid, presente: mid !== 'u-diego', marcado_por: 'u-carla', marcado_em: h(160),
+    }));
     const avisos = [
       { id: 1, titulo: 'Reunião geral na quinta, 19h — presença de todos', corpo: 'Vamos fechar o cronograma até março. Quem não puder ir, avise no #geral.', urgente: true, autor_id: 'u-carla', criado_em: h(6) },
       { id: 2, titulo: 'Doc de editais e parcerias disponível', corpo: 'Lista de editais, caminho do CNPJ e empresas para procurar. Leiam antes da reunião.', urgente: false, autor_id: 'u-eu', criado_em: h(30) },
       { id: 3, titulo: 'Uniforme novo', corpo: 'Tamanhos até sexta com o Diego.', urgente: false, autor_id: 'u-diego', criado_em: h(120) },
     ];
     const avisos_lidos = [{ aviso_id: 3, membro_id: 'u-eu', lido_em: h(100) }];
-    return { __eu: 'u-eu', perfis, canais, mensagens, leituras, metas, tarefas, reunioes, presencas, avisos, avisos_lidos };
+    return { __eu: 'u-eu', perfis, canais, mensagens, leituras, metas, tarefas, reunioes, presencas, chamada, avisos, avisos_lidos };
   };
 })(window.Omega);

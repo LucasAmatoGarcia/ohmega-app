@@ -1,6 +1,6 @@
 // Service worker: deixa o app abrir rápido e funcionar sem internet (só a "casca";
 // mensagens e dados sempre vêm do Supabase). Ao publicar uma versão nova, troque VERSAO.
-const VERSAO = 'ohmega-v1.3.1';
+const VERSAO = 'ohmega-v1.4.0';
 const ARQUIVOS = [
   './', 'index.html', 'config.js', 'manifest.webmanifest', 'css/app.css', 'vendor/supabase.js',
   'js/util.js', 'js/db.js', 'js/demo.js', 'js/ics.js', 'js/app.js',
@@ -38,24 +38,49 @@ self.addEventListener('fetch', (e) => {
 const SEMPRE_MOSTRAR = /iPhone|iPad|iPod/.test(self.navigator.userAgent)
   || (/Safari/.test(self.navigator.userAgent) && !/Chrome|Chromium|Edg|Android/.test(self.navigator.userAgent));
 
-self.addEventListener('push', (e) => {
+// O servidor manda no formato declarativo (web_push 8030), que o iPhone/Safari mostra sozinho e abre o
+// endereço em "navigate" sem passar por aqui. Chrome, Edge e Firefox entregam o mesmo JSON a este evento.
+function lerCarga(e) {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (_) { d = { corpo: e.data ? e.data.text() : '' }; }
+  const n = d && d.web_push === 8030 && d.notification;
+  return n ? { titulo: n.title, corpo: n.body, url: n.navigate, tag: n.tag } : (d || {});
+}
+// só abre páginas do próprio app
+function destinoSeguro(url) {
+  try {
+    const u = new URL(url || './', self.registration.scope).href;
+    return u.startsWith(self.registration.scope) ? u : self.registration.scope;
+  } catch (_) { return self.registration.scope; }
+}
+// número no ícone do app = notificações ainda não abertas (com o app aberto, ele mesmo atualiza o número)
+async function contarNoIcone() {
+  try {
+    if (!self.navigator.setAppBadge) return;
+    const n = (await self.registration.getNotifications()).length;
+    await (n ? self.navigator.setAppBadge(n) : self.navigator.clearAppBadge());
+  } catch (_) { /* sem suporte */ }
+}
+
+self.addEventListener('push', (e) => {
+  const d = lerCarga(e);
   e.waitUntil((async () => {
     const janelas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const naTela = janelas.some((c) => c.visibilityState === 'visible' && c.focused);
     if (naTela && !SEMPRE_MOSTRAR) { janelas.forEach((c) => c.postMessage({ tipo: 'push', dados: d })); return; }
     await self.registration.showNotification(d.titulo || 'OHMEGA UFMT', {
-      body: d.corpo || '', icon: 'icons/icon-192.png', badge: 'icons/badge-96.png',
-      tag: d.tag || undefined, renotify: !!d.tag, data: { url: d.url || './' },
+      body: d.corpo || '', icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', lang: 'pt-BR',
+      tag: d.tag || undefined, renotify: !!d.tag, data: { url: destinoSeguro(d.url) },
     });
+    await contarNoIcone();
   })());
 });
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const url = new URL((e.notification.data && e.notification.data.url) || './', self.registration.scope).href;
+  const url = destinoSeguro((e.notification.data && e.notification.data.url) || e.notification.navigate);
   e.waitUntil((async () => {
+    await contarNoIcone();
     const janelas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const minha = janelas.find((c) => c.url.startsWith(self.registration.scope));
     if (minha) {
@@ -64,3 +89,5 @@ self.addEventListener('notificationclick', (e) => {
     await self.clients.openWindow(url);
   })());
 });
+
+self.addEventListener('notificationclose', (e) => { e.waitUntil(contarNoIcone()); });

@@ -7,14 +7,14 @@ window.Omega = window.Omega || {};
     NOME: 'OHMEGA UFMT', CURTO: 'OHMEGA', ACENTO: '#59BE48', LOGO: 'icons/simbolo.png', MARCA: 'icons/marca.png',
     AREAS: ['Elétrica', 'Mecânica', 'Gestão', 'Marketing', 'Outra'],
   }, window.OMEGA_CONFIG || {});
-  const VERSAO = '1.3.1';
+  const VERSAO = '1.4.0';
 
   let db;
   const S = {
     eu: null, perfil: null, perfis: [], canais: [], msgs: {}, leituras: {}, naoLidas: {},
     tarefas: [], metas: [], reunioes: [], presencas: [], avisos: [], lidos: new Set(),
     aba: 'chat', canal: null, filtro: 'minhas', area: '', desligar: [], instalar: null, entrando: null,
-    push: { ativo: false }, temMais: {}, sincronizando: false,
+    push: { ativo: false }, temMais: {}, sincronizando: false, mencoes: {}, chamada: {}, freq: null,
   };
 
   const ICONE = {
@@ -38,6 +38,43 @@ window.Omega = window.Omega || {};
   const vazio = (txt) => `<p class="vazio">${esc(txt)}</p>`;
   // só links http(s): "javascript:" e afins viram texto
   const linkSeguro = (u) => { const s = String(u || '').trim(); return /^https?:\/\/\S+$/i.test(s) ? s : ''; };
+
+  // ------------------------------------------------------------------ menções (@nome)
+  const MAX_MENCOES = 30;
+  const normaliza = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const escRe = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const citaMe = (m) => !!(S.eu && Array.isArray(m.mencoes) && m.mencoes.includes(S.eu.id));
+  const mencionaveis = () => S.perfis.filter((p) => p.aprovado && p.id !== S.eu.id);
+
+  /** Quem foi citado no texto: "@Nome Completo" ou "@Primeiro" (quando só uma pessoa tem esse primeiro nome). */
+  function mencoesDoTexto(texto) {
+    let t = normaliza(texto);
+    const ids = new Set();
+    const achar = (nome, id) => {
+      const re = new RegExp(`(^|[^\\p{L}\\p{N}_@])@${escRe(nome)}(?![\\p{L}\\p{N}_])`, 'gu');
+      t = t.replace(re, (tudo, antes) => { ids.add(id); return antes + ' '.repeat(tudo.length - antes.length); });
+    };
+    const membros = mencionaveis();
+    membros.map((p) => [normaliza(p.nome), p.id]).filter(([n]) => n)
+      .sort((a, b) => b[0].length - a[0].length).forEach(([n, id]) => achar(n, id)); // nome mais longo primeiro: "Ana Paula" antes de "Ana"
+    const porPrimeiro = {};
+    membros.forEach((p) => { const pn = normaliza(p.nome).split(' ')[0]; if (pn) (porPrimeiro[pn] = porPrimeiro[pn] || []).push(p.id); });
+    Object.entries(porPrimeiro).forEach(([pn, lista]) => { if (lista.length === 1) achar(pn, lista[0]); });
+    return [...ids].slice(0, MAX_MENCOES);
+  }
+
+  /** Texto da mensagem com links e as menções destacadas. */
+  function textoMsg(m) {
+    const html = linkify(m.texto);
+    const ids = Array.isArray(m.mencoes) ? m.mencoes : [];
+    if (!ids.length) return html;
+    const nomes = new Set();
+    ids.forEach((id) => { const p = perfilDe(id); if (p && p.nome) { nomes.add(esc(p.nome)); nomes.add(esc(p.nome.split(' ')[0])); } });
+    const alts = [...nomes].filter(Boolean).sort((a, b) => b.length - a.length).map(escRe);
+    if (!alts.length) return html;
+    const re = new RegExp(`(^|[\\s(>])@(${alts.join('|')})(?![\\p{L}\\p{N}_])`, 'giu');
+    return html.replace(re, (_, antes, nome) => `${antes}<span class="mencao">@${nome}</span>`);
+  }
 
   function avatar(id) {
     const p = perfilDe(id);
@@ -357,10 +394,13 @@ window.Omega = window.Omega || {};
 
   function recalcularNaoLidas() {
     S.naoLidas = {};
+    S.mencoes = {};
     const base0 = (S.perfil && S.perfil.criado_em) || new Date(0).toISOString();
     for (const c of S.canais) {
       const base = S.leituras[c.id] || base0;
-      S.naoLidas[c.id] = (S.msgs[c.id] || []).filter((m) => m.autor_id !== S.eu.id && m.criado_em > base).length;
+      const novas = (S.msgs[c.id] || []).filter((m) => m.autor_id !== S.eu.id && m.criado_em > base);
+      S.naoLidas[c.id] = novas.length;
+      S.mencoes[c.id] = novas.filter(citaMe).length;
     }
   }
 
@@ -407,8 +447,16 @@ window.Omega = window.Omega || {};
       } else if (m.autor_id !== S.eu.id) {
         S.naoLidas[m.canal_id] = (S.naoLidas[m.canal_id] || 0) + 1;
         const c = canalDe(m.canal_id);
-        toast(`#${c ? c.nome : 'canal'} · ${primeiroNome(m.autor_id)}: ${m.texto.length > 70 ? m.texto.slice(0, 70) + '…' : m.texto}`);
-        notificar(`#${c ? c.nome : 'canal'}`, `${primeiroNome(m.autor_id)}: ${m.texto.slice(0, 120)}`, `chat-${m.canal_id}`);
+        const nomeC = `#${c ? c.nome : 'canal'}`;
+        const curto = m.texto.length > 70 ? m.texto.slice(0, 70) + '…' : m.texto;
+        if (citaMe(m)) {
+          S.mencoes[m.canal_id] = (S.mencoes[m.canal_id] || 0) + 1;
+          toast(`${primeiroNome(m.autor_id)} mencionou você em ${nomeC}: ${curto}`);
+          notificar(`${primeiroNome(m.autor_id)} mencionou você · ${nomeC}`, m.texto.slice(0, 120), `mencao-${m.id}`);
+        } else {
+          toast(`${nomeC} · ${primeiroNome(m.autor_id)}: ${curto}`);
+          notificar(nomeC, `${primeiroNome(m.autor_id)}: ${m.texto.slice(0, 120)}`, `chat-${m.canal_id}`);
+        }
         if (S.aba === 'chat' && !S.canal) render();
       }
       atualizarBadges();
@@ -591,7 +639,7 @@ window.Omega = window.Omega || {};
         <span class="hash">#</span>
         <span class="corpo"><span class="l1"><b>${esc(c.nome)}</b><span class="hora">${u ? esc(quando(u.criado_em)) : ''}</span></span>
         <span class="l2">${u ? esc(`${primeiroNome(u.autor_id)}: ${u.texto}`) : esc(c.descricao || 'Sem mensagens ainda')}</span></span>
-        ${n ? `<span class="contador">${n > 99 ? '99+' : n}</span>` : ''}</button>`;
+        ${S.mencoes[c.id] ? '<span class="contador cita" title="Menção a você">@</span>' : ''}${n ? `<span class="contador">${n > 99 ? '99+' : n}</span>` : ''}</button>`;
     }).join('');
     $('#tela').innerHTML = `<div class="lista">${itens || vazio('Nenhum canal ainda.')}</div>`;
     $$('.canal').forEach((b) => { b.onclick = () => abrirCanal(Number(b.dataset.c)); });
@@ -641,14 +689,65 @@ window.Omega = window.Omega || {};
       <div class="canal-topo"><button class="voltar" aria-label="Voltar para os canais">‹ Canais</button><span class="desc">${esc(c.descricao || '')}</span></div>
       <div class="msgs" id="msgs"></div>
       <form class="compor" id="compor">
-        <textarea rows="1" maxlength="4000" placeholder="Mensagem para #${esc(c.nome)}" aria-label="Mensagem"></textarea>
+        <div class="sugestoes" id="sugestoes" role="listbox" aria-label="Mencionar alguém" hidden></div>
+        <textarea rows="1" maxlength="4000" placeholder="Mensagem para #${esc(c.nome)} · @ para mencionar" aria-label="Mensagem"></textarea>
         <button class="enviar" aria-label="Enviar"><svg viewBox="0 0 24 24"><path d="M3 20l18-8L3 4l2 8z"/></svg></button>
       </form>`;
     $('.voltar', tela).onclick = () => { S.canal = null; render(); };
     const ta = $('textarea', tela);
     const ajusta = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 140) + 'px'; };
-    ta.oninput = ajusta;
+    // sugestões ao digitar "@"
+    const caixa = $('#sugestoes', tela);
+    let sug = { lista: [], i: 0, ini: 0 };
+    const fecharSug = () => { caixa.hidden = true; sug.lista = []; ta.removeAttribute('aria-activedescendant'); };
+    const pintarSug = () => {
+      caixa.innerHTML = sug.lista.map((p, k) => `<button type="button" role="option" id="sug-${k}" class="sug ${k === sug.i ? 'ativo' : ''}" data-k="${k}" aria-selected="${k === sug.i}">
+        ${avatar(p.id)}<span class="corpo"><b>${esc(p.nome)}</b><span class="l2">${esc(p.area)}</span></span></button>`).join('');
+      ta.setAttribute('aria-activedescendant', `sug-${sug.i}`);
+    };
+    const abrirSug = () => {
+      const ate = ta.selectionStart;
+      if (ate !== ta.selectionEnd) return fecharSug();
+      const mm = /(^|\s)@([\p{L}\p{N}._-]{0,30})$/u.exec(ta.value.slice(0, ate));
+      if (!mm) return fecharSug();
+      const termo = normaliza(mm[2]);
+      const lista = mencionaveis()
+        .map((p) => ({ p, n: normaliza(p.nome) }))
+        .filter(({ n }) => !termo || n.startsWith(termo) || n.split(' ').some((x) => x.startsWith(termo)))
+        .sort((a, b) => (b.n.startsWith(termo) - a.n.startsWith(termo)) || a.n.localeCompare(b.n))
+        .slice(0, 6).map((x) => x.p);
+      if (!lista.length) return fecharSug();
+      sug = { lista, i: 0, ini: ate - mm[2].length - 1 };
+      pintarSug();
+      caixa.hidden = false;
+    };
+    const escolher = (k) => {
+      const p = sug.lista[k];
+      if (!p) return;
+      const rotulo = `@${p.nome} `;
+      const fim = ta.selectionStart;
+      ta.value = ta.value.slice(0, sug.ini) + rotulo + ta.value.slice(fim);
+      const pos = sug.ini + rotulo.length;
+      ta.setSelectionRange(pos, pos);
+      fecharSug(); ajusta(); ta.focus();
+    };
+    let tocouSug = 0;
+    caixa.onpointerdown = (e) => { e.preventDefault(); tocouSug = Date.now(); }; // não tira o foco do campo
+    caixa.onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) escolher(Number(b.dataset.k)); };
+    ta.oninput = () => { ajusta(); abrirSug(); };
+    // fecha só se o foco saiu mesmo do campo (e não foi um toque na própria lista)
+    ta.onblur = () => setTimeout(() => { if (document.activeElement !== ta && Date.now() - tocouSug > 600) fecharSug(); }, 150);
+    ta.onfocus = () => abrirSug(); // voltou ao campo (ou ao app) com um @ pela metade: mostra de novo
     ta.onkeydown = (e) => {
+      if (!caixa.hidden && sug.lista.length) {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          sug.i = (sug.i + (e.key === 'ArrowDown' ? 1 : -1) + sug.lista.length) % sug.lista.length;
+          return pintarSug();
+        }
+        if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); return escolher(sug.i); }
+        if (e.key === 'Escape') { e.preventDefault(); return fecharSug(); }
+      }
       const toque = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
       if (e.key === 'Enter' && !e.shiftKey && !toque) { e.preventDefault(); $('#compor').requestSubmit(); }
     };
@@ -657,8 +756,9 @@ window.Omega = window.Omega || {};
       const texto = ta.value.trim();
       if (!texto) return;
       const canalId = S.canal;
-      ta.value = ''; ajusta();
-      const m = await tentar(() => db.inserir('mensagens', { canal_id: canalId, texto }));
+      const mencoes = mencoesDoTexto(texto);
+      ta.value = ''; ajusta(); fecharSug();
+      const m = await tentar(() => db.inserir('mensagens', mencoes.length ? { canal_id: canalId, texto, mencoes } : { canal_id: canalId, texto }));
       if (m) { aoMudarMensagem({ tipo: 'INSERT', novo: m }); db.avisarPush('mensagem', m.id); }
       else ta.value = texto;
       ta.focus();
@@ -694,10 +794,10 @@ window.Omega = window.Omega || {};
       const t = new Date(m.criado_em).getTime();
       const junta = m.autor_id === autorAnt && t - tAnt < 5 * 60e3;
       const minha = m.autor_id === S.eu.id;
-      html += `<div class="msg ${minha ? 'minha' : ''} ${junta ? 'junta' : ''}" data-id="${m.id}">
+      html += `<div class="msg ${minha ? 'minha' : ''} ${junta ? 'junta' : ''} ${!minha && citaMe(m) ? 'cita-eu' : ''}" data-id="${m.id}">
         ${junta ? '<span class="av-esp"></span>' : avatar(m.autor_id)}
         <div class="bolha">${junta ? '' : `<div class="quem"><b>${esc(nomeDe(m.autor_id))}</b><span>${fmtHora(m.criado_em)}</span></div>`}
-        <div class="txt">${linkify(m.texto)}</div></div></div>`;
+        <div class="txt">${textoMsg(m)}</div></div></div>`;
       autorAnt = m.autor_id; tAnt = t;
     }
     const mais = S.temMais[S.canal] && lista.length ? '<button type="button" class="link mais-antigas" id="mais-antigas">Carregar mensagens anteriores</button>' : '';
@@ -710,6 +810,7 @@ window.Omega = window.Omega || {};
   const salvarLeitura = {};
   function marcarLido(cid) {
     S.naoLidas[cid] = 0;
+    S.mencoes[cid] = 0;
     const agora = new Date().toISOString();
     S.leituras[cid] = agora;
     atualizarBadges();
@@ -928,6 +1029,7 @@ window.Omega = window.Omega || {};
       ${linkSeguro(r.link) ? `<p><a href="${esc(linkSeguro(r.link))}" target="_blank" rel="noopener" class="btn pequeno">Abrir link da reunião</a></p>` : ''}
       <div class="seg rsvp">${Object.entries(RESPOSTA).map(([k, n]) => `<button type="button" data-resp="${k}" class="${p.minha === k ? 'ativo' : ''}">${n}</button>`).join('')}</div>
       <dl class="presencas"><dt>Vão (${p.vou})</dt><dd>${nomes('vou')}</dd><dt>Talvez (${p.talvez})</dt><dd>${nomes('talvez')}</dd><dt>Não vão (${p.nao})</dt><dd>${nomes('nao_vou')}</dd></dl>
+      <div id="bloco-chamada" data-r="${r.id}">${htmlChamada(r)}</div>
       ${r.pauta ? `<h3 class="sec">Pauta</h3><div class="texto">${linkify(r.pauta)}</div>` : ''}
       <h3 class="sec">Ata</h3>
       <form id="f-ata" class="form"><textarea name="ata" rows="4" maxlength="8000" placeholder="Decisões e responsáveis">${esc(r.ata || '')}</textarea>
@@ -955,6 +1057,17 @@ window.Omega = window.Omega || {};
         toast('Abra o arquivo para criar o lembrete no seu calendário.');
       };
       $('#editar', f).onclick = () => formReuniao(r);
+      ligarChamada(r);
+      if (chamadaAberta(r)) {
+        db.listar('chamada', { eq: { reuniao_id: r.id } }).then((lista) => {
+          S.chamada[r.id] = lista;
+          const b = $('#bloco-chamada');
+          if (b && b.dataset.r === String(r.id)) { b.innerHTML = htmlChamada(r); ligarChamada(r); }
+        }).catch(() => {
+          const b = $('#bloco-chamada');
+          if (b && b.dataset.r === String(r.id) && !S.chamada[r.id]) b.innerHTML = '<h3 class="sec">Chamada</h3><p class="nota">Sem conexão para carregar a chamada agora.</p>';
+        });
+      }
       const ap = $('#apagar', f);
       if (ap) ap.onclick = async () => {
         if (!(await perguntar('Apagar esta reunião?', { ok: 'Apagar' }))) return;
@@ -964,17 +1077,173 @@ window.Omega = window.Omega || {};
     });
   }
 
+  // ------------------------------------------------------------------ chamada (presença real) e frequência
+  const podeChamada = (r) => ehAdmin() || r.criado_por === S.eu.id;
+  const chamadaAberta = (r) => Date.now() >= new Date(r.inicio).getTime() - 30 * 60e3;
+  const fmtHoras = (min) => `${Math.floor(min / 60)}h${min % 60 ? pad(min % 60) : ''}`;
+
+  function htmlChamada(r) {
+    const linhas = S.chamada[r.id];
+    const cab = '<h3 class="sec">Chamada</h3>';
+    if (!podeChamada(r)) {
+      const minha = (linhas || []).find((c) => c.membro_id === S.eu.id);
+      if (!minha) return '';
+      return `${cab}<p class="nota">${minha.presente ? 'Sua presença foi registrada.' : 'Você ficou como ausente nesta reunião.'}</p>`;
+    }
+    if (!chamadaAberta(r)) return `${cab}<p class="nota">A chamada abre 30 min antes do início.</p>`;
+    if (!linhas) return `${cab}<p class="nota">Carregando…</p>`;
+    const pres = linhas.filter((c) => c.presente).length;
+    const resumo = linhas.length ? `${pres} presente${pres === 1 ? '' : 's'} de ${linhas.length}.` : 'Ainda não foi feita.';
+    return `${cab}<p class="nota">${resumo} Conta para o relatório de frequência e horas (aba Equipe).</p>
+      <div class="botoes esq"><button type="button" class="btn pequeno ${linhas.length ? '' : 'primario'}" id="fazer-chamada">${linhas.length ? 'Editar chamada' : 'Fazer chamada'}</button></div>`;
+  }
+  function ligarChamada(r) {
+    const b = $('#fazer-chamada');
+    if (b) b.onclick = () => formChamada(r);
+  }
+
+  function formChamada(r) {
+    const atual = Object.fromEntries((S.chamada[r.id] || []).map((c) => [c.membro_id, c.presente]));
+    const rsvp = Object.fromEntries(S.presencas.filter((x) => x.reuniao_id === r.id).map((x) => [x.membro_id, x.resposta]));
+    const membros = S.perfis.filter((x) => x.aprovado).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    const marcado = (x) => (x.id in atual ? atual[x.id] : rsvp[x.id] === 'vou');
+    // quem entrou no app depois da reunião só ganha registro se for marcado como presente
+    const jaEstava = (x) => x.id in atual || !x.criado_em || new Date(x.criado_em).getTime() <= fimDe(r);
+    abrirFolha(`<h2>Chamada</h2>
+      <p class="mono">${esc(r.titulo)} · ${esc(fmtDia(r.inicio))} · ${fmtHora(r.inicio)}</p>
+      <p class="nota">Já vem marcado quem respondeu "Vou". Confira e salve.</p>
+      <div class="botoes esq"><button type="button" class="btn pequeno" id="ch-todos">Marcar todos</button>
+        <button type="button" class="btn pequeno" id="ch-nenhum">Desmarcar todos</button></div>
+      <form id="f-chamada" class="form-chamada">
+        <div class="lista-chamada">${membros.map((x) => `<label class="linha chamada-item">${avatar(x.id)}
+          <span class="corpo"><b>${esc(x.nome)}</b><span class="l2">${esc(x.area)}${rsvp[x.id] ? ' · respondeu ' + esc(RESPOSTA[rsvp[x.id]]) : ''}</span></span>
+          <input type="checkbox" name="presente" value="${esc(x.id)}" ${marcado(x) ? 'checked' : ''} aria-label="${esc(x.nome)} presente"></label>`).join('')}</div>
+        <button class="btn primario" id="ch-salvar">Salvar chamada</button>
+      </form>`, (f) => {
+      const caixas = $$('input[name=presente]', f);
+      const conta = () => { const n = caixas.filter((c) => c.checked).length; $('#ch-salvar', f).textContent = `Salvar chamada · ${n} presente${n === 1 ? '' : 's'}`; };
+      caixas.forEach((c) => { c.onchange = conta; });
+      conta();
+      $('#ch-todos', f).onclick = () => { caixas.forEach((c) => { c.checked = true; }); conta(); };
+      $('#ch-nenhum', f).onclick = () => { caixas.forEach((c) => { c.checked = false; }); conta(); };
+      $('#f-chamada', f).onsubmit = async (e) => {
+        e.preventDefault();
+        const linhas = caixas.filter((c) => c.checked || jaEstava(perfilDe(c.value) || {}))
+          .map((c) => ({ reuniao_id: r.id, membro_id: c.value, presente: c.checked }));
+        const salvas = await tentar(() => db.upsertVarios('chamada', linhas, 'reuniao_id,membro_id'), 'Chamada salva.');
+        if (!salvas) return;
+        const mapa = new Map((S.chamada[r.id] || []).map((c) => [c.membro_id, c]));
+        salvas.forEach((c) => mapa.set(c.membro_id, c));
+        S.chamada[r.id] = [...mapa.values()];
+        S.freq = null;
+        detalheReuniao(r.id);
+      };
+    });
+  }
+
+  function periodoPadrao() {
+    const hoje = new Date();
+    return { de: `${hoje.getFullYear()}-01-01`, ate: dataLocal(hoje) };
+  }
+  /** "AAAA-MM-DD" (dia local) → intervalo [de 00:00, dia seguinte a "até" 00:00) em ISO. */
+  function intervalo(de, ate) {
+    const a = new Date(`${de}T00:00:00`);
+    const b = new Date(`${ate}T00:00:00`);
+    b.setDate(b.getDate() + 1);
+    return isNaN(a) || isNaN(b) || a >= b ? null : { de: a.toISOString(), ate: b.toISOString() };
+  }
+  function linhasFrequencia(res) {
+    const porId = Object.fromEntries(res.map((x) => [x.membro_id, x]));
+    const base = ehAdmin() ? S.perfis.filter((x) => x.aprovado || porId[x.id]) : S.perfis.filter((x) => x.id === S.eu.id);
+    return base.map((x) => {
+      const f = porId[x.id] || { reunioes: 0, presencas: 0, minutos: 0 };
+      return { nome: x.nome, area: x.area, reunioes: f.reunioes, presencas: f.presencas, faltas: f.reunioes - f.presencas,
+        pct: f.reunioes ? Math.round((100 * f.presencas) / f.reunioes) : null, minutos: f.minutos };
+    }).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  }
+  function tabelaFrequencia(linhas) {
+    if (!linhas.length) return vazio('Nenhuma chamada no período.');
+    return `<table class="tab-freq"><thead><tr><th>Membro</th><th>Presença</th><th>%</th><th>Horas</th></tr></thead><tbody>
+      ${linhas.map((l) => `<tr><td><b>${esc(l.nome)}</b><span class="l2">${esc(l.area)}</span></td>
+        <td class="num">${l.presencas}/${l.reunioes}</td><td class="num">${l.pct == null ? '—' : l.pct + '%'}</td><td class="num">${fmtHoras(l.minutos)}</td></tr>`).join('')}
+      </tbody></table>`;
+  }
+  function baixarCSV(linhas, de, ate) {
+    if (CFG.PREVIEW) { toast('Na demonstração o download fica bloqueado; no app publicado isto baixa a planilha.'); return; }
+    // ponto e vírgula + BOM: abre direto no Excel em português; célula que começa com = + - @ vira texto
+    const cel = (v) => {
+      let t = String(v ?? '');
+      if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+      return /[";\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+    };
+    const tab = [['Nome', 'Área', 'Reuniões com chamada', 'Presenças', 'Faltas', 'Frequência (%)', 'Horas'],
+      ...linhas.map((l) => [l.nome, l.area, l.reunioes, l.presencas, l.faltas, l.pct == null ? '' : l.pct, (l.minutos / 60).toFixed(1).replace('.', ',')])];
+    const blob = new Blob(['\ufeff' + tab.map((r) => r.map(cel).join(';')).join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `frequencia-${normaliza(CFG.CURTO).replace(/[^a-z0-9]+/g, '-')}-${de}-a-${ate}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  }
+  function relatorioFrequencia() {
+    const pp = periodoPadrao();
+    abrirFolha(`<h2>${ehAdmin() ? 'Frequência da equipe' : 'Minha frequência'}</h2>
+      <form id="f-freq" class="form"><div class="duas">
+        <label>De<input type="date" name="de" value="${pp.de}" required></label>
+        <label>Até<input type="date" name="ate" value="${pp.ate}" required></label></div>
+        <button class="btn pequeno">Atualizar</button></form>
+      <div id="freq-tab"><p class="nota">Carregando…</p></div>
+      <p class="nota">Conta só as reuniões com chamada feita. Horas = soma da duração das reuniões em que a pessoa esteve presente.</p>
+      ${ehAdmin() ? '<div class="botoes esq"><button type="button" class="btn pequeno" id="freq-csv" disabled>Baixar planilha (CSV)</button></div>' : ''}`, (f) => {
+      let atual = { linhas: [], de: pp.de, ate: pp.ate };
+      const carregar = async () => {
+        const fd = new FormData($('#f-freq', f));
+        const de = String(fd.get('de')), ate = String(fd.get('ate'));
+        const iv = intervalo(de, ate);
+        if (!iv) { toast('Período inválido.', 'erro'); return; }
+        const res = await tentar(() => db.frequencia(iv.de, iv.ate));
+        const alvo = $('#freq-tab', f);
+        if (!res || !alvo) return; // a folha já foi fechada ou trocada
+        atual = { linhas: res.length ? linhasFrequencia(res) : [], de, ate };
+        alvo.innerHTML = tabelaFrequencia(atual.linhas);
+        const b = $('#freq-csv', f);
+        if (b) b.disabled = !atual.linhas.length;
+      };
+      $('#f-freq', f).onsubmit = (e) => { e.preventDefault(); carregar(); };
+      const b = $('#freq-csv', f);
+      if (b) b.onclick = () => baixarCSV(atual.linhas, atual.de, atual.ate);
+      carregar();
+    });
+  }
+  /** Resumo da própria frequência no ano, na aba Equipe (guardado por 1 min). */
+  async function minhaFrequencia() {
+    const el = $('#minha-freq');
+    if (!el) return;
+    if (!S.freq || Date.now() - S.freq.em > 60e3) {
+      const pp = periodoPadrao();
+      const iv = intervalo(pp.de, pp.ate);
+      try { S.freq = { em: Date.now(), linha: (await db.frequencia(iv.de, iv.ate)).find((x) => x.membro_id === S.eu.id) || null }; } catch (_) { return; }
+    }
+    const l = S.freq.linha;
+    const alvo = $('#minha-freq');
+    if (!alvo) return;
+    alvo.textContent = l && l.reunioes
+      ? `Este ano: ${l.presencas} de ${l.reunioes} reuniões com chamada (${Math.round((100 * l.presencas) / l.reunioes)}%) · ${fmtHoras(l.minutos)} de reunião.`
+      : 'Este ano ainda não há chamada registrada para você.';
+  }
+
   function formReuniao(r) {
     const ed = !!r;
     const base = ed ? new Date(r.inicio) : (() => { const d = new Date(Date.now() + 864e5); d.setHours(19, 0, 0, 0); return d; })();
     r = r || { duracao_min: 60 };
-    const durs = [30, 60, 90, 120, 180];
+    const durs = [...new Set([30, 60, 90, 120, 180, 240, 360, 480, r.duracao_min || 60])].sort((a, b) => a - b);
     abrirFolha(`<h2>${ed ? 'Editar reunião' : 'Nova reunião'}</h2>
       <form class="form" id="f-reuniao">
         <label>Título<input name="titulo" required maxlength="200" value="${esc(r.titulo || '')}" placeholder="ex.: Reunião semanal"></label>
         <div class="duas"><label>Data<input name="data" type="date" required value="${dataLocal(base)}"></label>
         <label>Hora<input name="hora" type="time" required value="${pad(base.getHours())}:${pad(base.getMinutes())}"></label></div>
-        <label>Duração<select name="duracao_min">${durs.map((m) => `<option value="${m}" ${m === r.duracao_min ? 'selected' : ''}>${m < 60 ? m + ' min' : m / 60 + ' h'}</option>`).join('')}</select></label>
+        <label>Duração<select name="duracao_min">${durs.map((m) => `<option value="${m}" ${m === r.duracao_min ? 'selected' : ''}>${m < 60 ? m + ' min' : fmtHoras(m).replace('h', ' h ').trim()}</option>`).join('')}</select></label>
         <label>Local<input name="local" maxlength="200" value="${esc(r.local || '')}" placeholder="Sala, laboratório…"></label>
         <label>Link (online)<input name="link" type="url" maxlength="500" value="${esc(r.link || '')}" placeholder="https://"></label>
         <label>Pauta<textarea name="pauta" rows="4" maxlength="4000">${esc(r.pauta || '')}</textarea></label>
@@ -1083,6 +1352,9 @@ window.Omega = window.Omega || {};
         ${S.instalar ? '<button class="btn pequeno primario" id="instalar">Instalar app</button>' : ''}
         <button class="btn pequeno" id="sair">Sair</button>
       </div>
+      <h3 class="sec">Frequência</h3>
+      <p class="nota" id="minha-freq">${db.modo === 'demo' || S.freq ? '' : 'Carregando…'}</p>
+      <div class="botoes esq"><button class="btn pequeno" id="freq">${ehAdmin() ? 'Relatório da equipe' : 'Ver por período'}</button></div>
       ${blocoNotificacoes()}
       ${ehAdmin() && pend.length ? `<h3 class="sec">Aguardando aprovação <span class="mono">${pend.length}</span></h3>
         ${pend.map((p) => `<div class="linha pendente">${avatar(p.id)}<span class="corpo"><b>${esc(p.nome)}</b><span class="l2">${esc(p.area)} · cadastro ${esc(quando(p.criado_em))}</span></span>
@@ -1094,6 +1366,8 @@ window.Omega = window.Omega || {};
         <p><b>Lembretes de reunião:</b> em cada reunião, toque em "Adicionar ao calendário".</p></details>
       <p class="nota mono">${esc(CFG.NOME)} · app v${VERSAO} · ${db.modo === 'demo' ? 'modo demonstração' : 'conectado ao Supabase'}</p>`;
     $('#ed-perfil').onclick = formPerfil;
+    $('#freq').onclick = relatorioFrequencia;
+    minhaFrequencia();
     const ts = $('#tr-senha'); if (ts) ts.onclick = formSenha;
     ligarNotificacoes();
     const ins = $('#instalar'); if (ins) ins.onclick = async () => { S.instalar.prompt(); S.instalar = null; };
@@ -1121,7 +1395,7 @@ window.Omega = window.Omega || {};
     return `<h3 class="sec">Notificações</h3>
       <p class="nota">${esc(estado)}</p>${botao ? `<div class="botoes esq">${botao}</div>` : ''}
       <label class="interruptor"><input type="checkbox" id="push-chat" ${S.perfil.notif_chat !== false ? 'checked' : ''}> Avisar também as mensagens do chat</label>
-      <p class="nota">Avisos, reuniões novas e o lembrete 1 h antes de cada reunião chegam sempre.</p>`;
+      <p class="nota">Avisos, reuniões novas, menções a você (@nome) e o lembrete 1 h antes de cada reunião chegam sempre.</p>`;
   }
   function ligarNotificacoes() {
     const pa = $('#push-ativar');

@@ -20,6 +20,7 @@ window.Omega = window.Omega || {};
       [/signups not allowed/i, 'Cadastro fechado no momento. Fale com um admin.'],
       [/edge function|functionsfetch|functionshttp|functionsrelay/i, 'Notificações indisponíveis agora. Tente mais tarde.'],
       [/reunioes_link_http/i, 'O link precisa começar com https://'],
+      [/mensagens_mencoes_max/i, 'Menções demais numa mensagem (máximo 30).'],
       [/email address .* is invalid|unable to validate email/i, 'E-mail inválido.'],
     ];
     for (const [rx, txt] of mapa) if (rx.test(msg)) return new Error(txt);
@@ -114,6 +115,18 @@ window.Omega = window.Omega || {};
       if (error) throw traduzErro(error);
       return data;
     }
+    async upsertVarios(tabela, linhas, conflito) {
+      if (!linhas.length) return [];
+      const { data, error } = await this.sb.from(tabela).upsert(linhas, { onConflict: conflito }).select();
+      if (error) throw traduzErro(error);
+      return data || [];
+    }
+    /** Frequência por membro no período (admin: equipe toda; membro: só a própria). */
+    async frequencia(de, ate) {
+      const { data, error } = await this.sb.rpc('frequencia', { de, ate });
+      if (error) throw traduzErro(error);
+      return data || [];
+    }
     async removerOnde(tabela, eq) {
       let q = this.sb.from(tabela).delete();
       for (const [k, v] of Object.entries(eq)) q = q.eq(k, v);
@@ -181,6 +194,8 @@ window.Omega = window.Omega || {};
       const l = { ...linha };
       if (TABELAS_COM_ID.includes(tabela) && l.id == null) l.id = ++this.seq;
       if (['canais', 'mensagens', 'metas', 'tarefas', 'reunioes', 'avisos'].includes(tabela) && !l.criado_em) l.criado_em = agora;
+      if (tabela === 'mensagens' && !Array.isArray(l.mencoes)) l.mencoes = [];
+      if (tabela === 'chamada') { l.marcado_por = this.eu; l.marcado_em = agora; }
       if (['mensagens', 'avisos'].includes(tabela) && !l.autor_id) l.autor_id = this.eu;
       if (['metas', 'tarefas', 'reunioes'].includes(tabela) && !l.criado_por) l.criado_por = this.eu;
       if (['leituras', 'presencas', 'avisos_lidos'].includes(tabela) && !l.membro_id) l.membro_id = this.eu;
@@ -224,6 +239,24 @@ window.Omega = window.Omega || {};
       const ex = arr.find((x) => chaves.every((k) => x[k] === l[k]));
       if (ex) { const ant = this._copia(ex); Object.assign(ex, l); this._emitir(tabela, 'UPDATE', ex, ant); return this._copia(ex); }
       arr.push(l); this._emitir(tabela, 'INSERT', l); return this._copia(l);
+    }
+    async upsertVarios(tabela, linhas, conflito) {
+      const r = [];
+      for (const l of linhas) r.push(await this.upsert(tabela, l, conflito));
+      return r;
+    }
+    async frequencia(de, ate) {
+      const reun = new Map((this.t.reunioes || []).filter((r) => r.inicio >= de && r.inicio < ate).map((r) => [r.id, r]));
+      const admin = ((this.t.perfis || []).find((p) => p.id === this.eu) || {}).papel === 'admin';
+      const acc = {};
+      for (const c of this.t.chamada || []) {
+        const r = reun.get(c.reuniao_id);
+        if (!r || (!admin && c.membro_id !== this.eu)) continue;
+        const a = (acc[c.membro_id] = acc[c.membro_id] || { membro_id: c.membro_id, reunioes: 0, presencas: 0, minutos: 0 });
+        a.reunioes++;
+        if (c.presente) { a.presencas++; a.minutos += r.duracao_min || 60; }
+      }
+      return this._copia(Object.values(acc));
     }
     async removerOnde(tabela, eq) {
       const arr = this.t[tabela] || [];
