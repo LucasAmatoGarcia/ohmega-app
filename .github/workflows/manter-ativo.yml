@@ -1,0 +1,27 @@
+# O plano grátis do Supabase pausa o projeto depois de 7 dias sem uso (ex.: férias).
+# Este agendamento chama o banco a cada 3 dias para ele continuar ativo. Custo: zero.
+name: Manter o Supabase ativo
+
+on:
+  schedule:
+    - cron: '23 14 */3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Chamar o banco
+        run: |
+          URL=$(grep -oP "SUPABASE_URL:\s*'\K[^']+" config.js || true)
+          CHAVE=$(grep -oP "SUPABASE_KEY:\s*'\K[^']+" config.js || true)
+          if [ -z "$URL" ] || [ -z "$CHAVE" ]; then echo "config.js sem Supabase: nada a fazer"; exit 0; fi
+          AUTH=()
+          case "$CHAVE" in sb_*) ;; *) AUTH=(-H "Authorization: Bearer $CHAVE");; esac
+          curl -fsS --retry 3 -X POST "$URL/rest/v1/rpc/ping" -H "apikey: $CHAVE" "${AUTH[@]}" \
+            -H "Content-Type: application/json" -d '{}'
