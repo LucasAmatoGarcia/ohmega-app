@@ -168,7 +168,7 @@ create trigger proteger_perfil before update on public.perfis
   for each row execute function public.proteger_perfil();
 
 create or replace function public.tocar_atualizado_em() returns trigger
-language plpgsql as $$
+language plpgsql set search_path = '' as $$
 begin
   new.atualizado_em := now();
   return new;
@@ -178,6 +178,11 @@ $$;
 drop trigger if exists tarefas_atualizado_em on public.tarefas;
 create trigger tarefas_atualizado_em before update on public.tarefas
   for each row execute function public.tocar_atualizado_em();
+
+-- funções de gatilho não são chamáveis pela API; as de permissão só por quem está logado (usadas nas regras abaixo)
+revoke execute on function public.novo_usuario(), public.proteger_perfil(), public.tocar_atualizado_em() from public, anon, authenticated;
+revoke execute on function public.eh_aprovado(), public.eh_admin() from public, anon;
+grant execute on function public.eh_aprovado(), public.eh_admin() to authenticated;
 
 -- ---------- segurança por linha (RLS) ----------
 alter table public.perfis enable row level security;
@@ -387,7 +392,7 @@ end;
 $$;
 
 -- "estou vivo": o GitHub Actions chama a cada 3 dias para o plano grátis não pausar o projeto
-create or replace function public.ping() returns text language sql stable as $$ select 'ok'::text $$;
+create or replace function public.ping() returns text language sql stable set search_path = '' as $$ select 'ok'::text $$;
 grant execute on function public.ping() to anon, authenticated;
 
 -- ---------- tempo real ----------

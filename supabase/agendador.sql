@@ -4,7 +4,7 @@
 -- Troque os dois valores marcados (ID do projeto e endereço do app) antes de rodar.
 -- =====================================================================
 create extension if not exists pg_cron;
-create extension if not exists pg_net;  -- cria o esquema "net"
+create extension if not exists pg_net with schema extensions;  -- as funções ficam no esquema "net"
 
 insert into public.config_privada (chave, valor) values
   ('url_funcao_push', 'https://ID-DO-PROJETO.supabase.co/functions/v1/push'),  -- << troque
